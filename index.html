@@ -871,22 +871,21 @@
 
     function updateSyncStatus(status, text) {
       const statusEl = document.getElementById('sync-status');
-      const textEl = document.getElementById('sync-status-text');
-      if (!statusEl || !textEl) return;
-      textEl.innerText = text;
+      if (!statusEl) return;
       if (status === 'synced') {
         statusEl.className = 'flex items-center gap-1 px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded-full text-[11px] font-semibold text-emerald-600 transition';
-        statusEl.innerHTML = '<i class="fa-solid fa-cloud-check"></i><span id="sync-status-text">' + text + '</span>';
+        statusEl.innerHTML = '<i class="fa-solid fa-circle-check"></i><span id="sync-status-text">' + text + '</span>';
       } else if (status === 'syncing') {
         statusEl.className = 'flex items-center gap-1 px-2.5 py-1 bg-amber-50 border border-amber-200 rounded-full text-[11px] font-semibold text-amber-600 transition';
         statusEl.innerHTML = '<i class="fa-solid fa-arrows-rotate fa-spin"></i><span id="sync-status-text">' + text + '</span>';
       } else if (status === 'error') {
         statusEl.className = 'flex items-center gap-1 px-2.5 py-1 bg-rose-50 border border-rose-200 rounded-full text-[11px] font-semibold text-rose-600 transition';
-        statusEl.innerHTML = '<i class="fa-solid fa-cloud-slash"></i><span id="sync-status-text">' + text + '</span>';
+        statusEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i><span id="sync-status-text">' + text + '</span>';
       }
     }
 
     let isSavingToCloud = false;
+    let firebaseSyncInitialized = false;
 
     // Cloud (Firebase) Sync Functions
     async function syncSaveToCloud() {
@@ -902,14 +901,17 @@
         updateSyncStatus('synced', '클라우드 연동됨');
       } catch (err) {
         console.error("Firebase save error:", err);
-        updateSyncStatus('error', '로컬 저장됨');
+        const msg = err && err.code === 'permission-denied' ? '권한 오류 (로컬)' : '로컬 저장됨';
+        updateSyncStatus('error', msg);
       } finally {
         setTimeout(() => { isSavingToCloud = false; }, 300);
       }
     }
 
     function initFirebaseSync() {
+      if (firebaseSyncInitialized) return;
       if (!window.firebaseDb || !window.firebaseDoc || !window.firebaseOnSnapshot) return;
+      firebaseSyncInitialized = true;
       try {
         const docRef = window.firebaseDoc(window.firebaseDb, "finance", "mainData");
         window.firebaseOnSnapshot(docRef, (docSnap) => {
@@ -935,9 +937,12 @@
           }
         }, (err) => {
           console.warn("Firestore subscription error:", err);
-          updateSyncStatus('error', '오프라인 (로컬)');
+          firebaseSyncInitialized = false;
+          const msg = err && err.code === 'permission-denied' ? '권한 만료 (로컬)' : '오프라인 (로컬)';
+          updateSyncStatus('error', msg);
         });
       } catch (e) {
+        firebaseSyncInitialized = false;
         console.error("Firebase listener error:", e);
       }
     }
@@ -1858,10 +1863,17 @@
       reader.readAsText(file);
     }
 
-    // 초기 실행 안전 보장 (즉시 실행 + DOMContentLoaded + window.load)
+    // 초기 실행 안전 보장 (중복 실행 방지 + Firebase 준비 시 즉시 동기화)
+    let appInitialized = false;
     function initApp() {
-      loadAppData();
-      renderAll();
+      if (!appInitialized) {
+        appInitialized = true;
+        loadAppData();
+        renderAll();
+      }
+      if (window.firebaseDb) {
+        initFirebaseSync();
+      }
     }
 
     if (document.readyState === 'loading') {
